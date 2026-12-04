@@ -27,9 +27,11 @@ Add `https://github.com/CallMeBakugo/media-scrub` as an app source in Obtainium.
 
 **Use shared storage** scans accessible shared folders in the current profile. Common embedded capture dates are kept by default. Use the date switch to remove the capture date fields the app supports.
 
-## See what was skipped
+## Review files from the last scan
 
-If the latest scan skipped any files, tap **View skipped files** below the scan totals. Use it to find which originals need attention before sharing. The list shows paths relative to the selected folder and why the cleaner skipped it, such as an unsupported format or an image layout with auxiliary data. Preview, manual cleanup, and automatic scans all update the report. It stays on the device and is replaced when a new scan finishes.
+Tap **View files with no supported changes** beneath **Inspect one file** to see the paths behind that count. Each entry tells you whether the cleaner found nothing it would remove with the scan settings or an automatic scan recognized a previously checked file. After upgrading from an older version, run **Preview scan** to populate the list.
+
+**View skipped files** appears below the scan totals. Tap it when the latest scan skipped one or more files. Use it to find which originals need attention before sharing. The list shows paths relative to the selected folder and why the cleaner skipped it, such as an unsupported format or an image layout with auxiliary data. Preview, manual cleanup, and automatic scans all update the report. It stays on the device and is replaced when a new scan finishes.
 
 ## Inspect one file
 

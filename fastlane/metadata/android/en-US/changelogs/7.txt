@@ -1,0 +1,1 @@
+View the files counted under “No supported changes” after a preview, cleanup, or automatic scan.

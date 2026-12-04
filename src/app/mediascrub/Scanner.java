@@ -24,7 +24,7 @@ final class Scanner {
     static final long MIN_FILE_AGE_MS = 30_000L;
     private static final String TEMP = ".media-scrub-";
 
-    private record ScanResult(String summary, String reportId, int skipped) {}
+    private record ScanResult(String summary, String reportId, int skipped, int unchanged) {}
 
     static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences("media-scrub", Context.MODE_PRIVATE);
@@ -47,13 +47,14 @@ final class Scanner {
                 result = scan(context, root, settings, folder, edit, dates, background);
             } catch (IOException | SecurityException error) {
                 result = new ScanResult("Scan could not start. Check folder access in Android settings. "
-                    + error.getMessage(), "", 0);
+                    + error.getMessage(), "", 0, 0);
             }
             if (Thread.currentThread().isInterrupted()) return "";
             if (!folder.equals(settings.getString(FOLDER, "")) ||
                 (background && (!settings.getBoolean(AUTO, false) || dates != settings.getBoolean(DATES, false)))) return "";
             settings.edit().putString(RESULT, result.summary)
-                .putString(SkippedFiles.REPORT_ID, result.reportId).putInt(SkippedFiles.COUNT, result.skipped).apply();
+                .putString(ScanFiles.REPORT_ID, result.reportId).putInt(ScanFiles.SKIPPED.countKey, result.skipped)
+                .putInt(ScanFiles.UNCHANGED.countKey, result.unchanged).apply();
             return result.summary;
         }
     }
@@ -76,7 +77,7 @@ final class Scanner {
         File preview = null;
         try (SQLiteDatabase db = context.openOrCreateDatabase("scans.db", Context.MODE_PRIVATE, null)) {
             db.execSQL("CREATE TABLE IF NOT EXISTS seen(path TEXT PRIMARY KEY, signature TEXT NOT NULL)");
-            SkippedFiles.begin(db);
+            ScanFiles.begin(db);
             if (!edit) preview = File.createTempFile("preview-", ".tmp", context.getCacheDir());
             while (!queue.isEmpty()) {
                 if (Thread.currentThread().isInterrupted()) break;
@@ -105,7 +106,7 @@ final class Scanner {
                     int dot = name.lastIndexOf('.');
                     String extension = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
                     if (file.isFile() && OTHER.contains(extension)) {
-                        SkippedFiles.add(db, root, file, "Format not supported (." + extension + ").");
+                        ScanFiles.SKIPPED.add(db, root, file, "Format not supported (." + extension + ").");
                         skipped++;
                     }
                     continue;
@@ -115,7 +116,11 @@ final class Scanner {
                 File stage = preview;
                 try {
                     String signature = signature(file, dates);
-                    if (background && seen(db, file, signature)) { clean++; continue; }
+                    if (background && seen(db, file, signature)) {
+                        ScanFiles.UNCHANGED.add(db, root, file, "Unchanged since the previous check with these settings.");
+                        clean++;
+                        continue;
+                    }
                     if (edit) {
                         File candidate = new File(file.getParentFile(), TEMP + UUID.randomUUID() + ".tmp");
                         if (!candidate.createNewFile()) throw new IOException("Could not reserve working file");
@@ -140,9 +145,13 @@ final class Scanner {
                         signature = writtenSignature;
                     }
                     if (edit) db.execSQL("INSERT OR REPLACE INTO seen VALUES(?, ?)", new Object[]{file.getPath(), signature});
-                    if (needsChange) changed++; else clean++;
+                    if (needsChange) changed++;
+                    else {
+                        ScanFiles.UNCHANGED.add(db, root, file, "No metadata the cleaner would remove with these settings.");
+                        clean++;
+                    }
                 } catch (MediaCleaner.Unsupported unsupported) {
-                    SkippedFiles.add(db, root, file, unsupported.getMessage());
+                    ScanFiles.SKIPPED.add(db, root, file, unsupported.getMessage());
                     skipped++;
                 } catch (IOException | SecurityException failure) {
                     errors++;
@@ -153,7 +162,7 @@ final class Scanner {
             }
             if (!Thread.currentThread().isInterrupted() && folder.equals(settings.getString(FOLDER, "")) &&
                 (!background || (settings.getBoolean(AUTO, false) && dates == settings.getBoolean(DATES, false)))) {
-                SkippedFiles.publish(db, reportId);
+                ScanFiles.publish(db, reportId);
             }
         } finally {
             if (preview != null) preview.delete();
@@ -162,7 +171,7 @@ final class Scanner {
             "\nSkipped " + skipped + " · Errors " + errors + " · Waiting " + waiting +
             (queue.isEmpty() ? "" : "\nScan stopped before reaching every file.") +
             (issue == null || issue.isEmpty() ? "" : "\nLast error: " + issue);
-        return new ScanResult(summary, reportId, skipped);
+        return new ScanResult(summary, reportId, skipped, clean);
     }
 
     private static byte[] digest(File file) throws IOException {

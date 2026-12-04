@@ -16,7 +16,7 @@ public final class MainActivity extends Activity {
     private Button interval;
     private LinearLayout panel;
     private Switch dates, auto;
-    private Button preview, clean, inspect, recheck, skipped;
+    private Button preview, clean, inspect, recheck, skipped, unchanged;
     private Uri inspectedUri;
     private MetadataInspector.Report firstInspection;
     private boolean busy;
@@ -76,9 +76,10 @@ public final class MainActivity extends Activity {
                 .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
             startActivityForResult(pick, INSPECT);
         });
+        unchanged = button("View files with no supported changes", () -> showFiles(ScanFiles.UNCHANGED));
         recheck = button("Recheck the inspected file", () -> inspect(inspectedUri, true));
         status = label("", 16);
-        skipped = button("View skipped files", this::showSkippedFiles);
+        skipped = button("View skipped files", () -> showFiles(ScanFiles.SKIPPED));
         render();
     }
 
@@ -136,31 +137,39 @@ public final class MainActivity extends Activity {
             lastScan += "\nMedia changes unavailable. Scheduled scans are still enabled.";
         automaticStatus.setText(lastScan);
         status.setText(busy ? "Scanning…" : settings.getString(Scanner.RESULT, "Run a preview to see what would change."));
-        int count = settings.getInt(SkippedFiles.COUNT, 0);
-        skipped.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
-        skipped.setEnabled(!busy);
-        skipped.setText("View skipped files (" + count + ")");
+        int unchangedCount = settings.getInt(ScanFiles.UNCHANGED.countKey, -1);
+        unchanged.setText("View files with no supported changes" + (unchangedCount < 0 ? "" : " (" + unchangedCount + ")"));
+        unchanged.setEnabled(!busy && unchangedCount != 0 && !settings.getString(ScanFiles.REPORT_ID, "").isEmpty());
+        int count = settings.getInt(ScanFiles.SKIPPED.countKey, 0);
+        skipped.setEnabled(!busy && count > 0);
+        skipped.setText(settings.contains(ScanFiles.SKIPPED.countKey) ? "View skipped files (" + count + ")" : "View skipped files");
     }
 
-    private void showSkippedFiles() {
-        String reportId = settings.getString(SkippedFiles.REPORT_ID, "");
+    private void showFiles(ScanFiles group) {
+        String reportId = settings.getString(ScanFiles.REPORT_ID, "");
         if (reportId.isEmpty()) return;
+        if (group == ScanFiles.UNCHANGED && !settings.contains(group.countKey)) {
+            new AlertDialog.Builder(this).setTitle(group.title)
+                .setMessage("This scan saved only the count. Run a preview to see the file names.")
+                .setPositiveButton("OK", null).show();
+            return;
+        }
         new Thread(() -> {
             try {
-                var entries = SkippedFiles.read(getApplicationContext(), reportId);
+                var entries = group.read(getApplicationContext(), reportId);
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing()) return;
-                    if (entries.isEmpty()) {
+                    if (entries.isEmpty() || !reportId.equals(settings.getString(ScanFiles.REPORT_ID, ""))) {
                         Toast.makeText(this, "The scan report changed. Tap again to view the current report.",
                             Toast.LENGTH_SHORT).show();
                         return;
                     }
                     ListView list = new ListView(this);
-                    list.setAdapter(new ArrayAdapter<SkippedFiles.Entry>(this, android.R.layout.simple_list_item_2,
+                    list.setAdapter(new ArrayAdapter<ScanFiles.Entry>(this, android.R.layout.simple_list_item_2,
                             android.R.id.text1, entries) {
                         @Override public View getView(int position, View convertView, ViewGroup parent) {
                             View row = super.getView(position, convertView, parent);
-                            SkippedFiles.Entry entry = getItem(position);
+                            ScanFiles.Entry entry = getItem(position);
                             TextView path = row.findViewById(android.R.id.text1);
                             TextView reason = row.findViewById(android.R.id.text2);
                             path.setSingleLine(false);
@@ -170,16 +179,16 @@ public final class MainActivity extends Activity {
                             return row;
                         }
                     });
-                    new AlertDialog.Builder(this).setTitle("Skipped files (" + entries.size() + ")")
+                    new AlertDialog.Builder(this).setTitle(group.title + " (" + entries.size() + ")")
                         .setView(list).setPositiveButton("Done", null).show();
                 });
             } catch (android.database.SQLException unavailable) {
                 runOnUiThread(() -> {
                     if (!isDestroyed() && !isFinishing())
-                        Toast.makeText(this, "Could not open the skipped-files report.", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Could not open the scan report.", Toast.LENGTH_SHORT).show();
                 });
             }
-        }, "Read skipped files").start();
+        }, "Read scan report").start();
     }
 
     private void confirm(String title, String message, Runnable action) {
@@ -192,7 +201,7 @@ public final class MainActivity extends Activity {
         setAuto(false);
         settings.edit().putString(Scanner.FOLDER, selected).remove(Scanner.RESULT)
             .remove(ScanJob.LAST_SCAN).remove(ScanJob.LAST_TRIGGER)
-            .remove(SkippedFiles.REPORT_ID).remove(SkippedFiles.COUNT).apply();
+            .remove(ScanFiles.REPORT_ID).remove(ScanFiles.SKIPPED.countKey).remove(ScanFiles.UNCHANGED.countKey).apply();
     }
 
     private void setAuto(boolean enabled) {
@@ -320,7 +329,7 @@ public final class MainActivity extends Activity {
             try { Scanner.run(getApplicationContext(), edit, false); }
             catch (RuntimeException error) {
                 settings.edit().putString(Scanner.RESULT, "Scan could not complete. " + error.getMessage())
-                    .remove(SkippedFiles.REPORT_ID).remove(SkippedFiles.COUNT).apply();
+                    .remove(ScanFiles.REPORT_ID).remove(ScanFiles.SKIPPED.countKey).remove(ScanFiles.UNCHANGED.countKey).apply();
             } finally {
                 runOnUiThread(() -> { busy = false; if (!isDestroyed()) render(); });
             }

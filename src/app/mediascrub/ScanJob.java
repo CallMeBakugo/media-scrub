@@ -94,7 +94,7 @@ public final class ScanJob extends JobService {
             } catch (RuntimeException failed) {
                 if (!current.isInterrupted())
                     prefs.edit().putString(Scanner.RESULT, "Automatic scan could not complete.")
-                        .remove(SkippedFiles.REPORT_ID).remove(SkippedFiles.COUNT).apply();
+                        .remove(ScanFiles.REPORT_ID).remove(ScanFiles.SKIPPED.countKey).remove(ScanFiles.UNCHANGED.countKey).apply();
             } finally {
                 String summary = result;
                 main.post(() -> complete(job, current, summary));
