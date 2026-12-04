@@ -1,5 +1,3 @@
-Media Scrub removes supported identifying metadata from shared photos and videos on your device. Pick a folder, preview the changes, and optionally enable background cleanup.
+Media Scrub removes supported identifying metadata such as GPS coordinates, camera details and source URLs from photos and videos on your phone. Pick a folder and preview the changes. Cleaning replaces each file at its original path, preserves the encoded media and verifies the saved output. The app works offline and has no network permission.
 
-The app works offline and has no network permission. It replaces supported files at the same path without creating a second gallery item. It preserves encoded media and reports when the saved file matches the cleaned output.
-
-Inspect an individual file to compare recognized metadata before and after cleanup. Format coverage varies by file layout. See the project README for details.
+Turn on automatic cleanup to check the folder after media changes and at a 15, 30 or 60 minute interval. Tap View skipped files after a scan to see which files were skipped and why. Inspect one file before and after cleaning to compare its metadata. Supported formats and metadata fields are listed in the project README.

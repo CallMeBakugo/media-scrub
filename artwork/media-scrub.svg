@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-labelledby="title">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72" role="img" aria-labelledby="title">
   <title id="title">Media Scrub — metadata blocked</title>
-  <rect width="108" height="108" rx="25" fill="#172C36"/>
+  <rect x="18" y="18" width="72" height="72" rx="16" fill="#172C36"/>
   <path d="M36 33H61L72 44V73Q72 76 69 76H39Q36 76 36 73Z" fill="#F3FAF5"/>
   <path d="M61 33V44H72Z" fill="#AACFC4"/>
   <path d="M44 47H56V50H44ZM44 55H64V58H44ZM44 63H60V66H44Z" fill="#32535A"/>

@@ -1,4 +1,4 @@
-<img src="artwork/media-scrub.svg" width="80" height="80" alt="Media Scrub icon">
+<img src="artwork/media-scrub.svg" width="104" height="104" alt="Media Scrub icon">
 
 # Media Scrub
 
@@ -29,7 +29,7 @@ Add `https://github.com/CallMeBakugo/media-scrub` as an app source in Obtainium.
 
 ## See what was skipped
 
-If the latest scan skipped any files, tap **View skipped files** below the scan totals. The list shows paths relative to the selected folder and why the cleaner left each file alone, such as an unsupported format or an image layout with auxiliary data. Preview, manual cleanup, and automatic scans all update the report. It stays on the device and is replaced when a new scan finishes.
+If the latest scan skipped any files, tap **View skipped files** below the scan totals. Use it to find which originals need attention before sharing. The list shows paths relative to the selected folder and why the cleaner skipped it, such as an unsupported format or an image layout with auxiliary data. Preview, manual cleanup, and automatic scans all update the report. It stays on the device and is replaced when a new scan finishes.
 
 ## Inspect one file
 
@@ -55,7 +55,7 @@ Coverage varies by file layout. **No supported changes** means the cleaner made 
 
 The release build uses OpenJDK 21, Android SDK Platform 36, Android Build Tools 36.0.0, and Info-ZIP. Set `ANDROID_HOME` and run `./build.sh --unsigned media-scrub-unsigned.apk` to build without a signing key. For a signed release, set `MEDIA_SCRUB_KEYSTORE` to the absolute path of a keystore with the `media-scrub` alias and run `./build.sh`.
 
-Two independent local builds of 0.2.0 matched. Copying the release signature onto a local rebuild reproduced the published APK byte for byte.
+Version 0.2.2 was rebuilt from the tagged source. Copying the published signature onto the unsigned build reproduced the signed APK byte for byte. Its SHA-256 is `aebdb3119813cdf42baf04ebd8a015b70e7dda7f9833197a43112c7c4c21dd90`.
 
 Run `python3 tests/smoke.py` with a JDK, Pillow, and FFmpeg. The HEIC and Photoshop cases also use libheif and ImageMagick when available. The fixtures check metadata removal and compare decoded pixels, animation properties, color profiles, or encoded streams as applicable.
 
