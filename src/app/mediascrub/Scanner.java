@@ -30,6 +30,18 @@ final class Scanner {
         return context.getSharedPreferences("media-scrub", Context.MODE_PRIVATE);
     }
 
+    static synchronized void changeFolder(Context context, String selected) {
+        SharedPreferences settings = prefs(context);
+        // The database contains only the signature cache and the last scan reports.
+        if (context.getDatabasePath("scans.db").exists() && !context.deleteDatabase("scans.db")) {
+            settings.edit().putString(RESULT, "Could not clear scan history. Folder unchanged.").apply();
+            return;
+        }
+        settings.edit().putString(FOLDER, selected).remove(RESULT)
+            .remove(ScanJob.LAST_SCAN).remove(ScanJob.LAST_TRIGGER)
+            .remove(ScanFiles.REPORT_ID).remove(ScanFiles.SKIPPED.countKey).remove(ScanFiles.UNCHANGED.countKey).apply();
+    }
+
     static String run(Context context, boolean edit, boolean background) {
         synchronized (Scanner.class) {
             SharedPreferences settings = prefs(context);
@@ -42,7 +54,7 @@ final class Scanner {
                 File storage = Environment.getExternalStorageDirectory().getCanonicalFile();
                 File root = new File(storage, folder).getCanonicalFile();
                 if (!root.toPath().startsWith(storage.toPath()) ||
-                    (root.equals(storage) && !folder.equals(".")) || forbidden(storage, root))
+                    (root.equals(storage) && !folder.equals(".")) || forbidden(storage, root) || !root.isDirectory())
                     throw new IOException("Choose a folder in shared internal storage.");
                 result = scan(context, root, settings, folder, edit, dates, background);
             } catch (IOException | SecurityException error) {
@@ -77,6 +89,7 @@ final class Scanner {
         File preview = null;
         try (SQLiteDatabase db = context.openOrCreateDatabase("scans.db", Context.MODE_PRIVATE, null)) {
             db.execSQL("CREATE TABLE IF NOT EXISTS seen(path TEXT PRIMARY KEY, signature TEXT NOT NULL)");
+            if (edit) db.execSQL("CREATE TEMP TABLE current_paths(path TEXT PRIMARY KEY)");
             ScanFiles.begin(db);
             if (!edit) preview = File.createTempFile("preview-", ".tmp", context.getCacheDir());
             while (!queue.isEmpty()) {
@@ -112,6 +125,7 @@ final class Scanner {
                     continue;
                 }
                 if (!file.isFile()) continue;
+                if (edit) db.execSQL("INSERT INTO current_paths VALUES(?)", new Object[]{file.getPath()});
                 if (edit && System.currentTimeMillis() - file.lastModified() < MIN_FILE_AGE_MS) { waiting++; continue; }
                 File stage = preview;
                 try {
@@ -162,6 +176,8 @@ final class Scanner {
             }
             if (!Thread.currentThread().isInterrupted() && folder.equals(settings.getString(FOLDER, "")) &&
                 (!background || (settings.getBoolean(AUTO, false) && dates == settings.getBoolean(DATES, false)))) {
+                if (edit && queue.isEmpty() && errors == 0 && waiting == 0)
+                    db.execSQL("DELETE FROM seen WHERE path NOT IN (SELECT path FROM current_paths)");
                 ScanFiles.publish(db, reportId);
             }
         } finally {
@@ -191,7 +207,8 @@ final class Scanner {
     private static String signature(File file, boolean dates) throws IOException {
         try {
             StructStat stat = Os.stat(file.getPath());
-            return stat.st_dev + ":" + stat.st_ino + ":" + stat.st_size + ":" + stat.st_ctime +
+            // Recheck files cached before the XMP and video metadata fixes.
+            return "2:" + stat.st_dev + ":" + stat.st_ino + ":" + stat.st_size + ":" + stat.st_ctime +
                 ":" + file.lastModified() + ":" + dates;
         } catch (android.system.ErrnoException error) {
             throw new IOException(error.getMessage(), error);

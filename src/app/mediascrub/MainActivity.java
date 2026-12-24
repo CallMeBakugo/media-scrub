@@ -198,10 +198,14 @@ public final class MainActivity extends Activity {
 
     private void changeFolder(String selected) {
         if (busy) return;
+        busy = true;
         setAuto(false);
-        settings.edit().putString(Scanner.FOLDER, selected).remove(Scanner.RESULT)
-            .remove(ScanJob.LAST_SCAN).remove(ScanJob.LAST_TRIGGER)
-            .remove(ScanFiles.REPORT_ID).remove(ScanFiles.SKIPPED.countKey).remove(ScanFiles.UNCHANGED.countKey).apply();
+        new Thread(() -> {
+            try { Scanner.changeFolder(getApplicationContext(), selected); }
+            finally {
+                runOnUiThread(() -> { busy = false; if (!isDestroyed()) render(); });
+            }
+        }, "Change scan folder").start();
     }
 
     private void setAuto(boolean enabled) {

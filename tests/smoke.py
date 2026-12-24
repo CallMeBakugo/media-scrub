@@ -68,6 +68,20 @@ with tempfile.TemporaryDirectory() as directory:
         assert 0x132 not in stripped and 0x9003 not in stripped.get_ifd(0x8769), ext
         print(f"PASS {ext}: GPS/owner/serial removed, identical pixels and ICC, orientation and date policy")
 
+    for ext in ("jpg", "webp"):
+        before, after = work / f"xmp.{ext}", work / f"clean-xmp.{ext}"
+        gps = b'<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="40,10N"'
+        image.save(before, exif=exif, xmp=gps + b'/>')
+        assert gps in before.read_bytes() and clean(before, after) == "changed", ext
+        assert b"GPSLatitude" not in after.read_bytes() and "XMP packet" not in fields(after), ext
+        panorama = gps + b' xmlns:GPano="http://ns.google.com/photos/1.0/panorama/" GPano:ProjectionType="equirectangular"/>'
+        image.save(before, exif=exif, xmp=panorama)
+        original = before.read_bytes()
+        assert panorama in original and 0x8825 in Image.open(before).getexif(), ext
+        assert clean(before, after) == "skipped: Media has auxiliary or display metadata", ext
+        assert before.read_bytes() == original, ext
+        print(f"PASS {ext}: ordinary XMP removed, GPS-bearing panorama skipped intact")
+
     jpeg = work / "before.jpg"
     motion = work / "motion.jpg"
     motion.write_bytes(jpeg.read_bytes() + b"extra motion payload")
@@ -188,7 +202,12 @@ with tempfile.TemporaryDirectory() as directory:
             assert Image.open(before).tobytes() == Image.open(after).tobytes(), ext
         print(f"PASS {ext}: boxed XMP removed, encoded image preserved")
 
-    for ext, flags in (("mp4", ["-movflags", "use_metadata_tags"]), ("mov", [])):
+    def video_tags(path):
+        return json.loads(run("ffprobe", "-v", "error", "-show_format", "-print_format", "json", str(path)))["format"]["tags"]
+
+    mp4_flags = ["-movflags", "use_metadata_tags", "-metadata", "source=https://example.test/private",
+                 "-metadata", "date=2023-05-06"]
+    for ext, flags in (("mp4", mp4_flags), ("mov", [])):
         before = work / f"before.{ext}"
         after = work / f"after.{ext}"
         run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x96:r=12:d=1",
@@ -201,7 +220,12 @@ with tempfile.TemporaryDirectory() as directory:
                 return run("ffmpeg", "-v", "error", "-i", str(path), "-map", "0:" + key,
                            "-c", "copy", "-f", "hash", "-")
             assert packet_hash(before) == packet_hash(after), ext
-        probe = json.loads(run("ffprobe", "-v", "error", "-show_format", "-print_format", "json", str(after)))
+        probe = video_tags(after)
+        if ext == "mp4":
+            original = video_tags(before)
+            assert original["source"] == "https://example.test/private" and "source" not in probe
+            assert original["date"] == probe["date"] == "2023-05-06"
+            assert b"example.test/private" not in after.read_bytes()
         assert "40.1234" not in str(probe) and "PrivateArtist" not in str(probe), ext
         assert len(before.read_bytes()) == len(after.read_bytes()), ext
         old_fields = fields(before)
@@ -213,6 +237,20 @@ with tempfile.TemporaryDirectory() as directory:
         assert clean(before, no_dates, True) == "changed"
         probe = run("ffprobe", "-v", "error", "-show_format", "-show_streams", str(no_dates))
         assert "2024-01-12" not in probe, ext
+        if ext == "mp4":
+            assert {"date", "source"}.isdisjoint(video_tags(no_dates))
+            assert b"2023-05-06" not in no_dates.read_bytes()
         for key in ("v", "a"):
             assert packet_hash(before) == packet_hash(no_dates), ext
         print(f"PASS {ext}: GPS/artist removed with identical encoded video and audio")
+
+    paired = work / "paired.mp4"
+    pairing = "com.apple.quicktime.content.identifier"
+    run("ffmpeg", "-v", "error", "-i", str(work / "before.mp4"), "-c", "copy", *mp4_flags,
+        "-metadata", pairing + "=paired-photo", str(paired))
+    original = paired.read_bytes()
+    assert video_tags(paired)[pairing] == "paired-photo"
+    for strip_dates in (False, True):
+        assert clean(paired, work / "ignored.mp4", strip_dates) == "skipped: Video contains a linked media identifier"
+        assert paired.read_bytes() == original
+    print("PASS MP4: source removed, date switch honored, paired video skipped intact")
