@@ -68,13 +68,23 @@ with tempfile.TemporaryDirectory() as directory:
         assert 0x132 not in stripped and 0x9003 not in stripped.get_ifd(0x8769), ext
         print(f"PASS {ext}: GPS/owner/serial removed, identical pixels and ICC, orientation and date policy")
 
+    gps = b'<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="40,10N"'
+    panorama = gps + b' xmlns:GPano="http://ns.google.com/photos/1.0/panorama/" GPano:ProjectionType="equirectangular"/>'
+
+    def check_protected(path, field):
+        original = path.read_bytes()
+        assert b"GPSLatitude" in original and field in fields(path), path
+        reason = ("HEIF contains a separate XMP item" if field == "HEIF XMP item"
+                  else "Media has auxiliary or display metadata")
+        assert clean(path, work / "ignored.tmp") == "skipped: " + reason, path
+        assert path.read_bytes() == original, path
+        print(f"PASS {path.suffix[1:]}: {field} with GPS skipped intact")
+
     for ext in ("jpg", "webp"):
         before, after = work / f"xmp.{ext}", work / f"clean-xmp.{ext}"
-        gps = b'<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="40,10N"'
         image.save(before, exif=exif, xmp=gps + b'/>')
         assert gps in before.read_bytes() and clean(before, after) == "changed", ext
         assert b"GPSLatitude" not in after.read_bytes() and "XMP packet" not in fields(after), ext
-        panorama = gps + b' xmlns:GPano="http://ns.google.com/photos/1.0/panorama/" GPano:ProjectionType="equirectangular"/>'
         image.save(before, exif=exif, xmp=panorama)
         original = before.read_bytes()
         assert panorama in original and 0x8825 in Image.open(before).getexif(), ext
@@ -124,13 +134,18 @@ with tempfile.TemporaryDirectory() as directory:
     def resource(resource_id, data):
         return b"8BIM" + struct.pack(">H2xI", resource_id, len(data)) + data + b"\x00" * (len(data) % 2)
     resources = b"Photoshop 3.0\x00" + resource(0x0404, b"https://example.test/thread") + resource(0x040A, b"retained")
+    resources += resource(0x0424, gps + b'/>')
     jpeg = (work / "before.jpg").read_bytes()
     before.write_bytes(jpeg[:2] + b"\xff\xed" + struct.pack(">H", len(resources) + 2) + resources + jpeg[2:])
     assert clean(before, after) == "changed"
     assert "Photoshop IPTC" in fields(before) and "Photoshop IPTC" not in fields(after)
     assert b"retained" in after.read_bytes() and b"example.test" not in after.read_bytes()
     assert Image.open(before).tobytes() == Image.open(after).tobytes()
+    assert b"GPSLatitude" not in after.read_bytes()
     print("PASS JPEG IPTC: source field removed, other Photoshop resource and pixels retained")
+    resources += resource(0x0424, panorama)
+    before.write_bytes(jpeg[:2] + b"\xff\xed" + struct.pack(">H", len(resources) + 2) + resources + jpeg[2:])
+    check_protected(before, "Photoshop XMP")
 
     if shutil.which("magick"):
         for ext in ("psd", "psb"):
@@ -149,6 +164,10 @@ with tempfile.TemporaryDirectory() as directory:
                 return run("magick", str(path), "-format", "%[signature]\n", "info:")
             assert layer_pixels(before) == layer_pixels(after), ext
             print(f"PASS {ext}: IPTC removed with layer and image data preserved")
+            data += resource(0x0424, panorama)
+            before.write_bytes(payload[:offset] + struct.pack(">I", size + len(data)) +
+                               data + payload[offset + 4:])
+            check_protected(before, "Photoshop XMP")
 
     for ext in ("avif", "heic"):
         before, after = work / f"before.{ext}", work / f"after.{ext}"
@@ -174,6 +193,14 @@ with tempfile.TemporaryDirectory() as directory:
         assert len(before.read_bytes()) == len(after.read_bytes()) and pixels(before) == pixels(after), ext
         assert clean(after, work / f"again.{ext}") == "clean", ext
         print(f"PASS {ext}: EXIF identifiers removed, date and decoded pixels retained")
+        if ext == "avif":
+            image.save(before, exif=exif, xmp=gps + b'/>')
+        else:
+            source = work / "heic-source.jpg"
+            image.save(source, exif=exif, xmp=gps + b'/>')
+            before = work / "xmp.heic"
+            run("heif-enc", "-o", str(before), str(source))
+        check_protected(before, "HEIF XMP item")
 
     xmp = b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><source>https://example.test/thread</source></x:xmpmeta>'
     for ext in ("jp2", "jpx", "jxl"):
@@ -201,11 +228,14 @@ with tempfile.TemporaryDirectory() as directory:
         else:
             assert Image.open(before).tobytes() == Image.open(after).tobytes(), ext
         print(f"PASS {ext}: boxed XMP removed, encoded image preserved")
+        before.write_bytes(before.read_bytes() + struct.pack(">I4s", len(panorama) + 8, b"xml ") + panorama)
+        check_protected(before, "XML metadata box")
 
     def video_tags(path):
         return json.loads(run("ffprobe", "-v", "error", "-show_format", "-print_format", "json", str(path)))["format"]["tags"]
 
     mp4_flags = ["-movflags", "use_metadata_tags", "-metadata", "source=https://example.test/private",
+                 "-metadata", "GPSLatitude=37.4567", "-metadata", "GPSLongitude=-122.7654",
                  "-metadata", "date=2023-05-06"]
     for ext, flags in (("mp4", mp4_flags), ("mov", [])):
         before = work / f"before.{ext}"
@@ -226,6 +256,9 @@ with tempfile.TemporaryDirectory() as directory:
             assert original["source"] == "https://example.test/private" and "source" not in probe
             assert original["date"] == probe["date"] == "2023-05-06"
             assert b"example.test/private" not in after.read_bytes()
+            assert original["GPSLatitude"] == "37.4567" and original["GPSLongitude"] == "-122.7654"
+            for coordinate in (b"37.4567", b"-122.7654"):
+                assert coordinate not in after.read_bytes()
         assert "40.1234" not in str(probe) and "PrivateArtist" not in str(probe), ext
         assert len(before.read_bytes()) == len(after.read_bytes()), ext
         old_fields = fields(before)
@@ -238,7 +271,7 @@ with tempfile.TemporaryDirectory() as directory:
         probe = run("ffprobe", "-v", "error", "-show_format", "-show_streams", str(no_dates))
         assert "2024-01-12" not in probe, ext
         if ext == "mp4":
-            assert {"date", "source"}.isdisjoint(video_tags(no_dates))
+            assert {"date", "source", "GPSLatitude", "GPSLongitude"}.isdisjoint(video_tags(no_dates))
             assert b"2023-05-06" not in no_dates.read_bytes()
         for key in ("v", "a"):
             assert packet_hash(before) == packet_hash(no_dates), ext

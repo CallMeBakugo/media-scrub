@@ -136,18 +136,13 @@ final class MediaCleaner {
         }
     }
 
-    private static boolean safeXmp(byte[] contents) {
-        try { xmpGuard(contents); return true; }
-        catch (Unsupported retained) { return false; }
-    }
-
-    private static byte[] photoshop(byte[] payload, Map<String, String> values) {
+    private static byte[] photoshop(byte[] payload, Map<String, String> values) throws Unsupported {
         String prefix = "Photoshop 3.0\0";
         if (!prefix(payload, prefix)) return payload;
         return photoshopResources(payload, prefix.length(), values);
     }
 
-    private static byte[] photoshopResources(byte[] payload, int offset, Map<String, String> values) {
+    private static byte[] photoshopResources(byte[] payload, int offset, Map<String, String> values) throws Unsupported {
         ByteBuffer data = ByteBuffer.wrap(payload);
         data.position(offset);
         ByteArrayOutputStream retained = new ByteArrayOutputStream(payload.length);
@@ -168,7 +163,8 @@ final class MediaCleaner {
             boolean xmp = id == 0x0424;
             if (values != null && (iptc || xmp))
                 values.put(iptc ? "Photoshop IPTC" : "Photoshop XMP", "Present");
-            if (iptc || (xmp && safeXmp(Arrays.copyOfRange(payload, content, content + size)))) continue;
+            if (xmp && values == null) xmpGuard(Arrays.copyOfRange(payload, content, content + size));
+            if (iptc || xmp) continue;
             retained.write(payload, start, data.position() - start);
         }
         return retained.size() == offset ? null : retained.toByteArray();
@@ -599,6 +595,10 @@ final class MediaCleaner {
             }
             in.seek(item.end);
         }
+        if (types.containsValue("MIME XMP")) {
+            if (values == null) throw new Unsupported("HEIF contains a separate XMP item");
+            values.put("HEIF XMP item", "Present");
+        }
         if (!types.containsValue("Exif")) return false;
         if (values != null) {
             values.put("HEIF EXIF item", "Present");
@@ -662,6 +662,13 @@ final class MediaCleaner {
                     long id = entryVersion == 2 ? in.readUnsignedShort() : Integer.toUnsignedLong(in.readInt());
                     int protection = in.readUnsignedShort();
                     String type = four(in);
+                    if (type.equals("mime")) {
+                        // The NUL-terminated item name precedes the MIME content type.
+                        String[] fields = new String(bytes(in, entry.end - in.getFilePointer()),
+                            StandardCharsets.ISO_8859_1).split("\0", 3);
+                        if (fields.length >= 2 && fields[1].equalsIgnoreCase("application/rdf+xml"))
+                            type = "MIME XMP";
+                    }
                     if (types.putIfAbsent(id, protection == 0 ? type : "") != null)
                         throw new Unsupported("Duplicate HEIF item");
                 }
@@ -732,8 +739,10 @@ final class MediaCleaner {
                 byte[] xml = bytes(in, item.end - item.data);
                 if (values != null) values.put("XML metadata box", "Present");
                 String text = new String(xml, StandardCharsets.UTF_8);
-                if ((text.contains("adobe:ns:meta/") || text.contains("adobe.com/xap/")) && safeXmp(xml))
+                if (out != null && (text.contains("adobe:ns:meta/") || text.contains("adobe.com/xap/"))) {
+                    xmpGuard(xml);
                     remove.add(item);
+                }
             }
             in.seek(item.end);
         }
@@ -838,6 +847,7 @@ final class MediaCleaner {
                 int key = ByteBuffer.wrap(atom.kind.getBytes(StandardCharsets.ISO_8859_1)).getInt();
                 String name = keys.getOrDefault(key, "").toLowerCase(Locale.ROOT);
                 boolean identifying = name.contains("location") || name.contains("serial")
+                    || name.matches("(?:.*[.:_-])?(?:gps[ .:_-]?)?(?:latitude|longitude|altitude|coordinates)")
                     || name.contains("camera.identifier") || name.matches("(?:.*\\.)?(?:make|model|artist|author|comment|description|software|title|owner|encoder|copyright|source)");
                 if (inspection != null && (!name.isEmpty() || VIDEO_TAGS.contains(atom.kind) || atom.kind.equals("©day")))
                     inspection.put("Video tag · " + (name.isEmpty() ? atom.kind : name), "Present");

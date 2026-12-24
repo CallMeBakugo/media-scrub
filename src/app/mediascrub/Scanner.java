@@ -207,8 +207,8 @@ final class Scanner {
     private static String signature(File file, boolean dates) throws IOException {
         try {
             StructStat stat = Os.stat(file.getPath());
-            // Recheck files cached before the XMP and video metadata fixes.
-            return "2:" + stat.st_dev + ":" + stat.st_ino + ":" + stat.st_size + ":" + stat.st_ctime +
+            // Recheck cached files for embedded XMP and video coordinates.
+            return "3:" + stat.st_dev + ":" + stat.st_ino + ":" + stat.st_size + ":" + stat.st_ctime +
                 ":" + file.lastModified() + ":" + dates;
         } catch (android.system.ErrnoException error) {
             throw new IOException(error.getMessage(), error);
