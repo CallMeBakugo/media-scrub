@@ -13,7 +13,8 @@ import java.util.*;
 
 final class MetadataInspector {
     private static final long LIMIT = 512L * 1024 * 1024;
-    record Report(String filename, Map<String, String> current, Map<String, String> preview, String detail) {}
+    record Reading(Map<String, String> fields, boolean complete) {}
+    record Report(String filename, Reading current, Reading preview, String detail) {}
     private record Field(String label, String tag) {}
     private static final List<Field> IMAGE = List.of(
         new Field("Camera make", "Make"), new Field("Camera model", "Model"),
@@ -44,10 +45,10 @@ final class MetadataInspector {
         try {
             staged = File.createTempFile("preview-", "." + extension, folder);
             copy(context, uri, source);
-            Map<String, String> before = read(source, video);
+            Reading before = read(source, video);
             try {
                 boolean changed = MediaCleaner.clean(source, staged, dates);
-                Map<String, String> after = changed ? read(staged, video) : before;
+                Reading after = changed ? read(staged, video) : before;
                 return new Report(filename, before, after, changed
                     ? "Preview uses your current cleanup settings." : "The cleaner found no changes for this file.");
             } catch (IOException error) {
@@ -126,7 +127,8 @@ final class MetadataInspector {
         return context.getContentResolver().openInputStream(uri);
     }
 
-    private static Map<String, String> read(File file, boolean video) {
+    private static Reading read(File file, boolean video) {
+        boolean complete = true;
         Map<String, String> values = new LinkedHashMap<>();
         if (video) {
             try (MediaMetadataRetriever reader = new MediaMetadataRetriever()) {
@@ -138,7 +140,7 @@ final class MetadataInspector {
                 put(values, "Title", reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE));
                 put(values, "Writer", reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_WRITER));
                 put(values, "Rotation", reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION));
-            } catch (IOException | RuntimeException ignored) {}
+            } catch (IOException | RuntimeException failed) { complete = false; }
         } else {
             try {
                 ExifInterface reader = new ExifInterface(file.getPath());
@@ -147,11 +149,11 @@ final class MetadataInspector {
                     put(values, "GPS location", String.format(Locale.ROOT, "%.6f, %.6f", coordinates[0], coordinates[1]));
                 }
                 for (Field field : IMAGE) put(values, field.label, reader.getAttribute(field.tag));
-            } catch (IOException | RuntimeException ignored) {}
+            } catch (IOException | RuntimeException failed) { complete = false; }
         }
         try { MediaCleaner.inspectBlocks(file, values); }
-        catch (IOException | RuntimeException ignored) {}
-        return values;
+        catch (IOException | RuntimeException failed) { complete = false; }
+        return new Reading(values, complete);
     }
 
     static void put(Map<String, String> values, String key, String value) {

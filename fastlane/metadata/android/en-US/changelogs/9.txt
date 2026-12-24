@@ -1,0 +1,1 @@
+Remove additional video GPS and source URL tags. Skip images with protected XMP or unsafe metadata layouts. Warn when inspections are incomplete. Restore metadata cleanup on Android 11 and 12.

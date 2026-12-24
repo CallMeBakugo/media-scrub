@@ -38,7 +38,7 @@ public final class MainActivity extends Activity {
         setContentView(scroll);
         label("Media Scrub", 32);
         folder = label("", 17);
-        button("Choose test folder", () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK));
+        button("Choose folder", () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK));
         button("Use shared storage", () -> confirm("Scan shared storage?",
             "Limit access with GrapheneOS Storage Scopes if you only want certain folders included.",
             () -> changeFolder(".")));
@@ -76,9 +76,9 @@ public final class MainActivity extends Activity {
                 .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
             startActivityForResult(pick, INSPECT);
         });
-        unchanged = button("View files with no supported changes", () -> showFiles(ScanFiles.UNCHANGED));
         recheck = button("Recheck the inspected file", () -> inspect(inspectedUri, true));
         status = label("", 16);
+        unchanged = button("View files with no supported changes", () -> showFiles(ScanFiles.UNCHANGED));
         skipped = button("View skipped files", () -> showFiles(ScanFiles.SKIPPED));
         render();
     }
@@ -289,8 +289,11 @@ public final class MainActivity extends Activity {
     }
 
     private void showInspection(MetadataInspector.Report report, MetadataInspector.Report previous) {
-        java.util.Map<String, String> before = previous == null ? report.current() : previous.current();
-        java.util.Map<String, String> after = previous == null ? report.preview() : report.current();
+        var original = previous == null ? report.current() : previous.current();
+        var result = previous == null ? report.preview() : report.current();
+        boolean complete = original.complete() && (result == null || result.complete());
+        var before = original.fields();
+        var after = result == null ? null : result.fields();
         ScrollView scroll = new ScrollView(this);
         TextView text = new TextView(this);
         text.setTextIsSelectable(true);
@@ -300,9 +303,10 @@ public final class MainActivity extends Activity {
         body.append(previous != null ? "Original inspection → Saved file now" :
             after == null ? "Metadata on the selected file" : "Current file → Cleanup preview");
         body.append("\n").append(previous == null ? report.detail() : "This comparison uses a fresh read of the selected file.");
+        if (!complete) body.append("\n\nSome metadata could not be read. Missing fields may still be present.");
         java.util.Set<String> names = new java.util.LinkedHashSet<>(before.keySet());
         if (after != null) names.addAll(after.keySet());
-        if (names.isEmpty()) body.append("\n\nNo recognized metadata fields found.");
+        if (complete && names.isEmpty()) body.append("\n\nNo recognized metadata fields found.");
         for (String name : names) {
             String initial = before.get(name);
             String updated = after == null ? null : after.get(name);
@@ -313,7 +317,8 @@ public final class MainActivity extends Activity {
             }
             int start = body.length();
             if (initial != null) body.append(initial).append("\n");
-            if (updated == null) body.append(previous == null ? "Will be removed" : "No longer detected");
+            if (updated == null && !complete) body.append("Removal unconfirmed");
+            else if (updated == null) body.append(previous == null ? "Will be removed" : "No longer detected");
             else body.append(previous == null ? "Preview: " : "Saved: ").append(updated);
             body.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
                 start, body.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);

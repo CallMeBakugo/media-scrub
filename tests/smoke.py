@@ -98,6 +98,16 @@ with tempfile.TemporaryDirectory() as directory:
     assert clean(motion, work / "ignored.jpg").startswith("skipped"), "Motion JPEG was not skipped"
     print("PASS JPEG with trailing media skipped")
 
+    # A date pointer inside the TIFF data can still leave fewer than 20 bytes.
+    truncated = work / "truncated-date.jpg"
+    raw = jpeg.read_bytes()
+    start = raw.index(b"Exif\0\0") + 6
+    end = start - 8 + struct.unpack_from(">H", raw, start - 8)[0]
+    pointer = raw.index(b"\x01\x32\x00\x02", start, end) + 8
+    truncated.write_bytes(raw[:pointer] + struct.pack(">I", end - start - 1) + raw[pointer + 4:])
+    assert clean(truncated, work / "ignored.jpg") == "skipped: Truncated EXIF date"
+    print("PASS JPEG: truncated date skipped without aborting the scan")
+
     # The two image frames differ in color, transparency and timing.
     before, after = work / "before.gif", work / "after.gif"
     gif_frames = [Image.new("RGBA", (32, 32), (0, 200, 100, 255)), Image.new("RGBA", (32, 32), (70, 0, 200, 255))]
@@ -146,6 +156,13 @@ with tempfile.TemporaryDirectory() as directory:
     resources += resource(0x0424, panorama)
     before.write_bytes(jpeg[:2] + b"\xff\xed" + struct.pack(">H", len(resources) + 2) + resources + jpeg[2:])
     check_protected(before, "Photoshop XMP")
+    partial = resources[:-6]
+    before.write_bytes(jpeg[:2] + b"\xff\xed" + struct.pack(">H", len(partial) + 2) + partial + jpeg[2:])
+    assert clean(before, after).startswith("skipped: Incomplete Photoshop")
+    extended = b"http://ns.adobe.com/xmp/extension/\0" + b"A" * 32 + struct.pack(">II", len(gps), 0) + gps
+    before.write_bytes(jpeg[:2] + b"\xff\xe1" + struct.pack(">H", len(extended) + 2) + extended + jpeg[2:])
+    assert clean(before, after) == "skipped: JPEG contains extended XMP"
+    print("PASS JPEG: incomplete Photoshop data and orphaned extended XMP skipped")
 
     if shutil.which("magick"):
         for ext in ("psd", "psb"):
@@ -201,6 +218,14 @@ with tempfile.TemporaryDirectory() as directory:
             before = work / "xmp.heic"
             run("heif-enc", "-o", str(before), str(source))
         check_protected(before, "HEIF XMP item")
+        if ext == "avif":
+            # A second, unreadable EXIF item must veto even a valid first patch.
+            raw = before.read_bytes()
+            second_item = raw.index(b"mimeXMP")
+            before.write_bytes(raw[:second_item] + b"Exif" + raw[second_item + 4:])
+            assert clean(before, after) == "skipped: Invalid HEIF EXIF offset"
+            assert b"Private camera maker" in before.read_bytes()
+            print("PASS AVIF: no partial cleanup with an invalid second EXIF item")
 
     xmp = b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><source>https://example.test/thread</source></x:xmpmeta>'
     for ext in ("jp2", "jpx", "jxl"):
@@ -235,6 +260,7 @@ with tempfile.TemporaryDirectory() as directory:
         return json.loads(run("ffprobe", "-v", "error", "-show_format", "-print_format", "json", str(path)))["format"]["tags"]
 
     mp4_flags = ["-movflags", "use_metadata_tags", "-metadata", "source=https://example.test/private",
+                 "-metadata", "source_url=https://example.test/origin",
                  "-metadata", "GPSLatitude=37.4567", "-metadata", "GPSLongitude=-122.7654",
                  "-metadata", "date=2023-05-06"]
     for ext, flags in (("mp4", mp4_flags), ("mov", [])):
@@ -256,6 +282,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert original["source"] == "https://example.test/private" and "source" not in probe
             assert original["date"] == probe["date"] == "2023-05-06"
             assert b"example.test/private" not in after.read_bytes()
+            assert "source_url" in original and "source_url" not in probe and b"example.test/origin" not in after.read_bytes()
             assert original["GPSLatitude"] == "37.4567" and original["GPSLongitude"] == "-122.7654"
             for coordinate in (b"37.4567", b"-122.7654"):
                 assert coordinate not in after.read_bytes()

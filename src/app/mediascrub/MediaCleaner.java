@@ -120,7 +120,10 @@ final class MediaCleaner {
 
     private static boolean prefix(byte[] data, String start) {
         byte[] expected = start.getBytes(StandardCharsets.ISO_8859_1);
-        return data.length >= expected.length && Arrays.equals(data, 0, expected.length, expected, 0, expected.length);
+        // The range overload of Arrays.equals requires Android 13.
+        if (data.length < expected.length) return false;
+        for (int i = 0; i < expected.length; i++) if (data[i] != expected[i]) return false;
+        return true;
     }
 
     private static String four(RandomAccessFile f) throws IOException {
@@ -149,14 +152,16 @@ final class MediaCleaner {
         retained.write(payload, 0, offset);
         while (data.hasRemaining()) {
             int start = data.position();
-            if (data.remaining() < 12 || data.getInt() != 0x3842494d) return payload;
+            if (data.remaining() < 12 || data.getInt() != 0x3842494d)
+                throw new Unsupported("Incomplete Photoshop resource");
             int id = Short.toUnsignedInt(data.getShort());
             int nameBytes = 1 + Byte.toUnsignedInt(data.get());
             int pad = (nameBytes & 1);
-            if (data.remaining() < nameBytes - 1 + pad + 4) return payload;
+            if (data.remaining() < nameBytes - 1 + pad + 4) throw new Unsupported("Incomplete Photoshop name");
             data.position(data.position() + nameBytes - 1 + pad);
             int size = data.getInt();
-            if (size < 0 || (long) size + (size & 1) > data.remaining()) return payload;
+            if (size < 0 || (long) size + (size & 1) > data.remaining())
+                throw new Unsupported("Incomplete Photoshop data");
             int content = data.position();
             data.position(content + size + (size & 1));
             boolean iptc = id == 0x0404 || id == 0x0425;
@@ -274,6 +279,8 @@ final class MediaCleaner {
                 } else if (prefix(payload, "http://ns.adobe.com/xap/1.0/\0")) {
                     xmpGuard(payload);
                     next = null;
+                } else if (prefix(payload, "http://ns.adobe.com/xmp/extension/\0")) {
+                    throw new Unsupported("JPEG contains extended XMP");
                 }
             }
             if (marker == 0xe2 && !prefix(payload, "ICC_PROFILE\0"))
@@ -503,7 +510,8 @@ final class MediaCleaner {
             boolean isDate = main ? id == 0x132 : id == 0x9003 || id == 0x9004;
             if (!stripDates && isDate && type == 2 && length == 20) {
                 int offset = in.getInt(position + 8);
-                byte[] value = new byte[20];
+                if (offset < 0 || offset > in.capacity() - length) throw new Unsupported("Truncated EXIF date");
+                byte[] value = new byte[length];
                 in.duplicate().position(offset).get(value);
                 String date = new String(value, StandardCharsets.US_ASCII);
                 if (date.matches("[0-9]{4}:[0-9]{2}:[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\\x00"))
@@ -608,40 +616,36 @@ final class MediaCleaner {
         in.seek(locations.data);
         Map<Long, List<Extent>> extents = heifLocations(ByteBuffer.wrap(bytes(in, locations.end - locations.data)), inline, payloads);
         List<Rewrite> patches = new ArrayList<>();
-        boolean checked = false;
         long bytesToRewrite = 0;
         for (var type : types.entrySet()) {
             if (!type.getValue().equals("Exif")) continue;
             List<Extent> item = extents.getOrDefault(type.getKey(), List.of());
-            if (item.size() != 1) continue;
+            if (item.size() != 1) throw new Unsupported("Missing or split HEIF EXIF item");
             Extent target = item.get(0);
             boolean shared = extents.entrySet().stream().filter(e -> !e.getKey().equals(type.getKey()))
                 .flatMap(e -> e.getValue().stream()).anyMatch(e ->
                     e.start < target.start + target.size && target.start < e.start + e.size);
-            if (shared || target.size < 18 || target.size > MAX_METADATA) continue;
+            if (shared || target.size < 18 || target.size > MAX_METADATA)
+                throw new Unsupported("Unsafe HEIF EXIF extent");
             in.seek(target.start);
             byte[] original = bytes(in, target.size);
             int offset = ByteBuffer.wrap(original).getInt();
-            if (offset < 0 || offset > original.length - 12) continue;
+            if (offset < 0 || offset > original.length - 12) throw new Unsupported("Invalid HEIF EXIF offset");
             byte[] tiff = Arrays.copyOfRange(original, offset + 4, original.length);
-            byte[] cleaned;
-            try { cleaned = exif(tiff, dates); }
-            catch (Unsupported invalid) { continue; }
+            byte[] cleaned = exif(tiff, dates);
             if (cleaned == null) {
                 cleaned = ByteBuffer.allocate(14).order(tiff[0] == 'I' ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN)
                     .put(tiff[0]).put(tiff[1]).putShort((short)42).putInt(8).putShort((short)0).putInt(0).array();
             }
-            if (cleaned.length + 4 > original.length) continue;
+            if (cleaned.length + 4 > original.length) throw new Unsupported("Insufficient HEIF EXIF space");
             byte[] replacement = new byte[original.length];
             System.arraycopy(cleaned, 0, replacement, 4, cleaned.length);
-            checked = true;
             if (!Arrays.equals(original, replacement)) {
                 bytesToRewrite += replacement.length;
                 if (bytesToRewrite > 2L * MAX_METADATA) throw new Unsupported("HEIF EXIF data too large");
                 patches.add(new Rewrite(target.start, replacement));
             }
         }
-        if (!checked) throw new Unsupported("No safely writable HEIF EXIF item");
         if (patches.isEmpty()) return false;
         in.seek(0);
         copy(in, out, in.length());
@@ -664,9 +668,10 @@ final class MediaCleaner {
                     String type = four(in);
                     if (type.equals("mime")) {
                         // The NUL-terminated item name precedes the MIME content type.
-                        String[] fields = new String(bytes(in, entry.end - in.getFilePointer()),
-                            StandardCharsets.ISO_8859_1).split("\0", 3);
-                        if (fields.length >= 2 && fields[1].equalsIgnoreCase("application/rdf+xml"))
+                        String fields = new String(bytes(in, entry.end - in.getFilePointer()), StandardCharsets.ISO_8859_1);
+                        int start = fields.indexOf('\0') + 1;
+                        String xmp = "application/rdf+xml";
+                        if (start > 0 && fields.regionMatches(true, start, xmp, 0, xmp.length()))
                             type = "MIME XMP";
                     }
                     if (types.putIfAbsent(id, protection == 0 ? type : "") != null)
@@ -735,7 +740,7 @@ final class MediaCleaner {
         List<Box> remove = new ArrayList<>();
         while (in.getFilePointer() < in.length()) {
             Box item = box(in, in.length());
-            if (item.kind.equals("xml ") && item.end - item.data <= MAX_METADATA) {
+            if (item.kind.equals("xml ")) {
                 byte[] xml = bytes(in, item.end - item.data);
                 if (values != null) values.put("XML metadata box", "Present");
                 String text = new String(xml, StandardCharsets.UTF_8);
@@ -848,6 +853,7 @@ final class MediaCleaner {
                 String name = keys.getOrDefault(key, "").toLowerCase(Locale.ROOT);
                 boolean identifying = name.contains("location") || name.contains("serial")
                     || name.matches("(?:.*[.:_-])?(?:gps[ .:_-]?)?(?:latitude|longitude|altitude|coordinates)")
+                    || name.matches("(?:.*[.:_-])?(?:source[ .:_-]?)?url")
                     || name.contains("camera.identifier") || name.matches("(?:.*\\.)?(?:make|model|artist|author|comment|description|software|title|owner|encoder|copyright|source)");
                 if (inspection != null && (!name.isEmpty() || VIDEO_TAGS.contains(atom.kind) || atom.kind.equals("©day")))
                     inspection.put("Video tag · " + (name.isEmpty() ? atom.kind : name), "Present");
