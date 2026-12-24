@@ -276,7 +276,8 @@ final class MediaCleaner {
                         System.arraycopy(tiff, 0, next, 6, tiff.length);
                     }
                 } else if (prefix(payload, "http://ns.adobe.com/xap/1.0/\0")) {
-                    if (safeXmp(payload)) next = null;
+                    xmpGuard(payload);
+                    next = null;
                 }
             }
             if (marker == 0xe2 && !prefix(payload, "ICC_PROFILE\0"))
@@ -396,7 +397,6 @@ final class MediaCleaner {
         boolean changed = false;
         boolean hasImage = false;
         boolean hasExif = false;
-        boolean hasXmp = false;
         long flags = -1;
         while (in.getFilePointer() < in.length()) {
             String type = four(in);
@@ -406,16 +406,15 @@ final class MediaCleaner {
             if (type.equals("XMP ") || type.equals("EXIF")) {
                 byte[] before = bytes(in, size);
                 if ((size & 1) != 0) in.readByte();
-                byte[] after = type.equals("EXIF")
-                    ? exif(prefix(before, "Exif\0\0") ? Arrays.copyOfRange(before, 6, before.length) : before, dates)
-                    : safeXmp(before) ? null : before;
+                byte[] after = null;
+                if (type.equals("XMP ")) xmpGuard(before);
+                else after = exif(prefix(before, "Exif\0\0") ? Arrays.copyOfRange(before, 6, before.length) : before, dates);
                 if (after != null) {
                     out.writeBytes(type);
                     writeLe(out, after.length);
                     out.write(after);
                     if ((after.length & 1) != 0) out.write(0);
-                    hasExif |= type.equals("EXIF");
-                    hasXmp |= type.equals("XMP ");
+                    hasExif = true;
                 }
                 changed |= !Arrays.equals(before, after);
             } else {
@@ -436,7 +435,7 @@ final class MediaCleaner {
                 out.seek(flags);
                 int old = out.readUnsignedByte();
                 out.seek(flags);
-                out.write((old & ~12) | (hasExif ? 8 : 0) | (hasXmp ? 4 : 0));
+                out.write((old & ~12) | (hasExif ? 8 : 0));
             }
             out.seek(4);
             writeLe(out, size - 8);
@@ -839,10 +838,13 @@ final class MediaCleaner {
                 int key = ByteBuffer.wrap(atom.kind.getBytes(StandardCharsets.ISO_8859_1)).getInt();
                 String name = keys.getOrDefault(key, "").toLowerCase(Locale.ROOT);
                 boolean identifying = name.contains("location") || name.contains("serial")
-                    || name.contains("camera.identifier") || name.matches("(?:.*\\.)?(?:make|model|artist|author|comment|description|software|title|owner|encoder|copyright)");
+                    || name.contains("camera.identifier") || name.matches("(?:.*\\.)?(?:make|model|artist|author|comment|description|software|title|owner|encoder|copyright|source)");
                 if (inspection != null && (!name.isEmpty() || VIDEO_TAGS.contains(atom.kind) || atom.kind.equals("©day")))
                     inspection.put("Video tag · " + (name.isEmpty() ? atom.kind : name), "Present");
-                if (VIDEO_TAGS.contains(atom.kind) || identifying || (dates && (atom.kind.equals("©day") || (name.contains("creationdate") || name.equals("creation_time")))))
+                if (inspection == null && name.equals("com.apple.quicktime.content.identifier"))
+                    throw new Unsupported("Video contains a linked media identifier");
+                boolean date = atom.kind.equals("©day") || name.contains("creationdate") || name.equals("creation_time") || name.equals("date");
+                if (VIDEO_TAGS.contains(atom.kind) || identifying || (dates && date))
                     redact.add(atom);
                 else if (atom.kind.equals("----")) throw new Unsupported("Custom video metadata");
                 in.seek(atom.end);
