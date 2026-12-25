@@ -1,0 +1,49 @@
+<resources>
+    <style name="hackerman" parent="ScrubPalette">
+        <item name="android:colorBackground">#0B0C16</item>
+        <item name="android:colorBackgroundFloating">#151828</item>
+        <item name="android:colorForeground">#ddf7ff</item>
+        <item name="android:textColorSecondary">#b5c5db</item>
+        <item name="android:textColorHint">#6a6e95</item>
+        <item name="android:colorAccent">#82FB9C</item>
+        <item name="android:textColorHighlight">#1f253a</item>
+        <item name="android:colorControlHighlight">#2d3450</item>
+    </style>
+
+    <!-- The original screen uses the platform theme unchanged. Only the launcher
+         artwork had explicit colors. The launcher loads it outside the activity. -->
+    <style name="green" parent="@android:style/Theme.Material.NoActionBar" />
+    <color name="green_background">#172C36</color>
+    <color name="green_paper">#F3FAF5</color>
+    <color name="green_fold">#AACFC4</color>
+    <color name="green_lines">#32535A</color>
+    <color name="green_mark">#69E3BB</color>
+
+    <style name="catppuccin" parent="ScrubPalette">
+        <item name="android:colorBackground">#1e1e2e</item>
+        <item name="android:colorBackgroundFloating">#313244</item>
+        <item name="android:colorForeground">#cdd6f4</item>
+        <item name="android:textColorSecondary">#bac2de</item>
+        <item name="android:textColorHint">#6c7086</item>
+        <item name="android:colorAccent">#89b4fa</item>
+        <item name="android:textColorHighlight">#45475a</item>
+        <item name="android:colorControlHighlight">#585b70</item>
+    </style>
+
+    <style name="ScrubPalette" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:textColorPrimary">@color/scrub_text</item>
+        <item name="android:textColorPrimaryDisableOnly">@color/scrub_text</item>
+        <item name="android:colorPrimary">?android:attr/colorAccent</item>
+        <item name="android:colorButtonNormal">?android:attr/colorBackgroundFloating</item>
+        <item name="android:buttonStyle">@style/ScrubButton</item>
+        <item name="android:switchStyle">@style/ScrubSwitch</item>
+    </style>
+
+    <style name="ScrubButton" parent="@android:style/Widget.Material.Button">
+        <item name="android:textColor">@color/scrub_button_text</item>
+    </style>
+
+    <style name="ScrubSwitch" parent="@android:style/Widget.Material.CompoundButton.Switch">
+        <item name="android:thumbTint">@color/scrub_thumb</item>
+    </style>
+</resources>

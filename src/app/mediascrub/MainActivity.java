@@ -11,7 +11,11 @@ import android.widget.*;
 
 public final class MainActivity extends Activity {
     private static final int PICK = 410, INSPECT = 411;
+    private static final String THEME = "theme";
+    private static final String[] THEMES = {"Hackerman", "Green", "Catppuccin"};
     private SharedPreferences settings;
+    private Context ui;
+    private int currentTheme;
     private TextView folder, status, automaticStatus;
     private Button interval;
     private LinearLayout panel;
@@ -25,8 +29,39 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         settings = Scanner.prefs(this);
-        ScrollView scroll = new ScrollView(this);
-        panel = new LinearLayout(this);
+        String saved = settings.getString(THEME, "hackerman");
+        for (int i = 0; i < THEMES.length; i++) {
+            if (themeKey(i).equals(saved)) currentTheme = i;
+        }
+        buildScreen();
+    }
+
+    private static String themeKey(int index) {
+        return THEMES[index].toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private void chooseTheme() {
+        new AlertDialog.Builder(ui).setTitle("Theme")
+            .setSingleChoiceItems(THEMES, currentTheme, (dialog, index) -> {
+                dialog.dismiss();
+                if (index == currentTheme) return;
+                currentTheme = index;
+                settings.edit().putString(THEME, themeKey(index)).apply();
+                // Keep the running scan and the in-memory inspection on this activity.
+                buildScreen();
+            })
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    private void buildScreen() {
+        // build.sh compiles Java before resources, so there is no generated R class.
+        int style = getResources().getIdentifier(themeKey(currentTheme), "style", getPackageName());
+        ui = new ContextThemeWrapper(this, style);
+        ScrollView scroll = new ScrollView(ui);
+        android.util.TypedValue background = new android.util.TypedValue();
+        ui.getTheme().resolveAttribute(android.R.attr.colorBackground, background, true);
+        scroll.setBackgroundColor(background.data);
+        panel = new LinearLayout(ui);
         panel.setPadding(dp(24), dp(22), dp(24), dp(24));
         panel.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(panel);
@@ -37,6 +72,8 @@ public final class MainActivity extends Activity {
         });
         setContentView(scroll);
         label("Media Scrub", 32);
+        Button theme = button("Theme: " + THEMES[currentTheme], this::chooseTheme);
+        theme.getLayoutParams().width = ViewGroup.LayoutParams.WRAP_CONTENT;
         folder = label("", 17);
         button("Choose folder", () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK));
         button("Use shared storage", () -> confirm("Scan shared storage?",
@@ -46,13 +83,13 @@ public final class MainActivity extends Activity {
             try { startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName()))); }
             catch (ActivityNotFoundException missing) { startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); }
         });
-        dates = new Switch(this);
+        dates = new Switch(ui);
         dates.setText("Remove supported capture date tags");
         dates.setChecked(settings.getBoolean(Scanner.DATES, false));
         dates.setMinHeight(dp(48));
         panel.addView(dates);
         dates.setOnCheckedChangeListener((view, enabled) -> settings.edit().putBoolean(Scanner.DATES, enabled).apply());
-        auto = new Switch(this);
+        auto = new Switch(ui);
         auto.setText("Clean automatically");
         auto.setChecked(settings.getBoolean(Scanner.AUTO, false));
         auto.setMinHeight(dp(48));
@@ -94,7 +131,7 @@ public final class MainActivity extends Activity {
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
     private TextView label(String value, int size) {
-        TextView text = new TextView(this);
+        TextView text = new TextView(ui);
         text.setText(value);
         text.setTextSize(size);
         text.setPadding(0, dp(6), 0, dp(12));
@@ -103,7 +140,7 @@ public final class MainActivity extends Activity {
     }
 
     private Button button(String value, Runnable action) {
-        Button button = new Button(this);
+        Button button = new Button(ui);
         button.setText(value);
         button.setAllCaps(false);
         button.setMinHeight(dp(48));
@@ -149,7 +186,7 @@ public final class MainActivity extends Activity {
         String reportId = settings.getString(ScanFiles.REPORT_ID, "");
         if (reportId.isEmpty()) return;
         if (group == ScanFiles.UNCHANGED && !settings.contains(group.countKey)) {
-            new AlertDialog.Builder(this).setTitle(group.title)
+            new AlertDialog.Builder(ui).setTitle(group.title)
                 .setMessage("This scan saved only the count. Run a preview to see the file names.")
                 .setPositiveButton("OK", null).show();
             return;
@@ -164,8 +201,8 @@ public final class MainActivity extends Activity {
                             Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    ListView list = new ListView(this);
-                    list.setAdapter(new ArrayAdapter<ScanFiles.Entry>(this, android.R.layout.simple_list_item_2,
+                    ListView list = new ListView(ui);
+                    list.setAdapter(new ArrayAdapter<ScanFiles.Entry>(ui, android.R.layout.simple_list_item_2,
                             android.R.id.text1, entries) {
                         @Override public View getView(int position, View convertView, ViewGroup parent) {
                             View row = super.getView(position, convertView, parent);
@@ -179,7 +216,7 @@ public final class MainActivity extends Activity {
                             return row;
                         }
                     });
-                    new AlertDialog.Builder(this).setTitle(group.title + " (" + entries.size() + ")")
+                    new AlertDialog.Builder(ui).setTitle(group.title + " (" + entries.size() + ")")
                         .setView(list).setPositiveButton("Done", null).show();
                 });
             } catch (android.database.SQLException unavailable) {
@@ -192,7 +229,7 @@ public final class MainActivity extends Activity {
     }
 
     private void confirm(String title, String message, Runnable action) {
-        new AlertDialog.Builder(this).setTitle(title).setMessage(message)
+        new AlertDialog.Builder(ui).setTitle(title).setMessage(message)
             .setNegativeButton("Cancel", null).setPositiveButton("Continue", (dialog, which) -> action.run()).show();
     }
 
@@ -222,7 +259,7 @@ public final class MainActivity extends Activity {
         int[] minutes = {15, 30, 60};
         int previous = ScanJob.interval(settings);
         int checked = previous == 60 ? 2 : previous == 30 ? 1 : 0;
-        new AlertDialog.Builder(this).setTitle("Automatic scan interval")
+        new AlertDialog.Builder(ui).setTitle("Automatic scan interval")
             .setSingleChoiceItems(new String[]{"15 minutes", "30 minutes", "60 minutes"}, checked,
                 (dialog, index) -> {
                     dialog.dismiss();
@@ -280,7 +317,7 @@ public final class MainActivity extends Activity {
                     busy = false;
                     if (isDestroyed()) return;
                     render();
-                    new AlertDialog.Builder(this).setTitle("Could not inspect the file")
+                    new AlertDialog.Builder(ui).setTitle("Could not inspect the file")
                         .setMessage("Choose it again if it was moved or replaced. " + error.getMessage())
                         .setPositiveButton("OK", null).show();
                 });
@@ -294,8 +331,8 @@ public final class MainActivity extends Activity {
         boolean complete = original.complete() && (result == null || result.complete());
         var before = original.fields();
         var after = result == null ? null : result.fields();
-        ScrollView scroll = new ScrollView(this);
-        TextView text = new TextView(this);
+        ScrollView scroll = new ScrollView(ui);
+        TextView text = new TextView(ui);
         text.setTextIsSelectable(true);
         text.setPadding(dp(22), dp(12), dp(22), dp(14));
         scroll.addView(text);
@@ -325,7 +362,7 @@ public final class MainActivity extends Activity {
         }
         body.append("\n\nThis view lists recognized fields and metadata blocks.");
         text.setText(body);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(report.filename())
+        AlertDialog dialog = new AlertDialog.Builder(ui).setTitle(report.filename())
             .setView(scroll).setPositiveButton("Done", null).create();
         dialog.show();
     }
